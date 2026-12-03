@@ -13,7 +13,6 @@ import matplotlib.pyplot as plt
 import mujoco
 import numpy as np
 
-# 单连杆机械臂 MJCF 物理模型（受重力影响，0° 竖直下垂，90° 水平抬起）
 ARM_XML = """
 <mujoco model="single_joint_arm">
   <option timestep="0.002" gravity="0 0 -9.81"/>
@@ -46,7 +45,6 @@ ARM_XML = """
 """
 
 def run_simulation(headless: bool = False, freq: float = 0.5, use_dref: bool = False):
-# def run_simulation(headless: bool = False, target_j1: float = 60.0, target_j2: float = 45.0):
 
     model = mujoco.MjModel.from_xml_string(ARM_XML)
     data = mujoco.MjData(model)
@@ -65,14 +63,6 @@ def run_simulation(headless: bool = False, freq: float = 0.5, use_dref: bool = F
 
     def step_pid():
         nonlocal integral
-        # q  = data.qpos[:2].copy()                                # 一次读出 [肩角, 肘角]
-        # dq = data.qvel[:2].copy()                                # 一次读出 [肩速, 肘速]
-        # err = target_rad - q
-        # integral = np.clip(integral + err * dt, -1.5, 1.5)       # np.clip = 向量版双向限幅夹子！
-        # tau = np.clip(kp * err + ki * integral - kd * dq,[-25.0, -15.0], [25.0, 15.0])   # 肩限 ±25N·m，肘限 ±15N·m
-        # data.ctrl[:2] = tau                                      # 一次下发两颗电机力矩
-        # mujoco.mj_step(model, data)
-        # return q, tau
         t = data.time
         q_ref  = center + amp * np.sin(omega * t + phase)
         dq_ref = amp * omega * np.cos(omega * t + phase)
@@ -100,17 +90,9 @@ def run_simulation(headless: bool = False, freq: float = 0.5, use_dref: bool = F
         ref_arr = np.array(ref_log)
         tau_arr = np.array(tau_log)
 
-        out_png = pathlib.Path(__file__).with_name("two_link_sine1.png")
+        out_png = pathlib.Path(__file__).with_name("two_link_sine.png")
         fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(8, 6), sharex=True)
 
-        # ax1.axhline(target_j1, linestyle="--", color="tab:blue", alpha=0.5, label=f"J1 Target ({target_j1:.0f} deg)")
-        # ax1.plot(t_log, q_arr[:, 0], color="tab:blue", label="J1 Shoulder")
-        # ax1.axhline(target_j2, linestyle="--", color="tab:green", alpha=0.5, label=f"J2 Target ({target_j2:.0f} deg)")
-        # ax1.plot(t_log, q_arr[:, 1], color="tab:green", label="J2 Elbow")
-        # ax1.set_ylabel("Angle (deg)")
-        # ax1.set_title("W1 MuJoCo Two-Link Arm PID Response")
-        # ax1.grid(True, alpha=0.3)
-        # ax1.legend()
         ax1.plot(t_log, ref_arr[:, 0], "--", color="tab:blue", alpha=0.5, label="J1 Target")
         ax1.plot(t_log, q_arr[:, 0], color="tab:blue", label="J1 Shoulder")
         ax1.plot(t_log, ref_arr[:, 1], "--", color="tab:green", alpha=0.5, label="J2 Target")
@@ -119,7 +101,6 @@ def run_simulation(headless: bool = False, freq: float = 0.5, use_dref: bool = F
         ax1.set_title(f"Two-Link Sine Tracking (f={freq}Hz, use_dref={use_dref})")
         ax1.grid(True, alpha=0.3)
         ax1.legend()
-
 
         ax2.plot(t_log, tau_arr[:, 0], color="tab:blue", label="J1 Shoulder Torque (N*m)")
         ax2.plot(t_log, tau_arr[:, 1], color="tab:green", label="J2 Elbow Torque (N*m)")
@@ -132,16 +113,13 @@ def run_simulation(headless: bool = False, freq: float = 0.5, use_dref: bool = F
         fig.savefig(out_png, dpi=140)
         plt.close(fig)
 
-        # print(f"J1 Shoulder -> Final angle: {q_arr[-1, 0]:.2f} deg (target {target_j1:.1f}), Final torque: {tau_arr[-1, 0]:.2f} N*m")
-        # print(f"J2 Elbow    -> Final angle: {q_arr[-1, 1]:.2f} deg (target {target_j2:.1f}), Final torque: {tau_arr[-1, 1]:.2f} N*m")
-        # print(f"Saved plot to: {out_png}")
         err_deg = ref_arr - q_arr
         rmse_j1 = np.sqrt(np.mean(err_deg[500:, 0] ** 2))
         rmse_j2 = np.sqrt(np.mean(err_deg[500:, 1] ** 2))
         print(
             f"Freq={freq}Hz, use_dref={use_dref} | "
             f"RMSE J1={rmse_j1:.2f} deg, J2={rmse_j2:.2f} deg | "
-            f"PeakTau J1={np.max(np.abs(tau_arr[:, 0])):.2f}, J2={np.max(np.abs(tau_arr[:, 1])):.2f} N*m"
+            f"PeakTau J1={np.max(np.abs(tau_arr[500:, 0])):.2f}, J2={np.max(np.abs(tau_arr[500:, 1])):.2f} N*m"
         )
         print(f"Saved plot to: {out_png}")
         
@@ -162,10 +140,7 @@ def run_simulation(headless: bool = False, freq: float = 0.5, use_dref: bool = F
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--headless", action="store_true", help="无窗口运行并保存阶跃响应曲线图")
-    # parser.add_argument("--j1", type=float, default=60.0)
-    # parser.add_argument("--j2", type=float, default=90.0)
     parser.add_argument("--freq", type=float, default=0.5, help="正弦轨迹频率 (Hz)")
     parser.add_argument("--use_dref", action="store_true", help="开启目标速度追踪 kd*(dq_ref - dq)")
     args = parser.parse_args()
-    # run_simulation(headless=args.headless, target_j1=args.j1, target_j2=args.j2)
     run_simulation(headless=args.headless, freq=args.freq, use_dref=args.use_dref)
