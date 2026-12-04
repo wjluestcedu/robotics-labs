@@ -1,86 +1,97 @@
-# Robotics Labs · D 盘开发环境说明
+# Robotics Labs · 机器人软硬件工程实战仓库
 
-本目录用于存放 W1–W48 机器人软硬件转型实战代码与环境配置，**所有工具链、Python 解释器、包缓存与仿真依赖均统一整理在 D 盘**，不占用 C 盘空间，也不散落在 D 盘根目录。
+> 从汽车电子（5G-TBOX / 射频硬件 / 车规量产）向 **人形 / 具身智能机器人软硬件工程师** 转型的工程实验与作品集仓库。
+> 技术路线：**70% 硬件与嵌入式（STM32 / FreeRTOS / CAN-FD 硬同步 / 4 层 PCB / FOC 关节与 Sim2Real）+ 30% 仿真与具身智能（MuJoCo / ROS2 / LeRobot）**。
 
 ---
 
-## 1. D 盘目录结构
+## 1. 学习与作品进度（W1–W48）
+
+| 阶段 | 周次 | 目录 / 核心产出 | 状态 |
+|---|---|---|---|
+| **阶段 0 · 编程与仿真地基** | **W1** | [`w1_mujoco_quickstart/`](./w1_mujoco_quickstart/)：MuJoCo 单/双连杆建模、3 通道 PID 示波器、动力学耦合、正弦追踪与速度前馈 | ✅ 已完成 |
+| 阶段 0 · 嵌入式 C 核心 | W2–W5 | Ring Buffer、GDB 内存调试、C 动态库控制 MuJoCo、AI 读 Datasheet 防幻觉核查、Nucleo 串口遥测 | ⏳ 下一周 |
+| 阶段 1 · 嵌入式与 P1 | W6–W19 | STM32G474 + FreeRTOS + **P1 CAN-FD 具身同步感知节点（4 层 PCB + 相机硬触发 + Jitter 分析）** | 📋 计划中 |
+| 阶段 2 · 电机与 P2 | W20–W31 | 功率电子 + **P2 FOC 关节驱动板（4 层板 + MIT 协议 + MuJoCo Sim2Real 参数辨识）** | 📋 计划中 |
+| 阶段 3 · 系统与 P3/P4 | W32–W41 | **P3 SO-101 + ROS2 (`ros2_control`) + ESP32 micro-ROS**；**P4 LeRobot 硬件消融 + 大小脑架构评审** | 📋 计划中 |
+
+---
+
+## 2. W1 实战成果：MuJoCo 物理仿真与关节控制实验
+
+### 实验 1 · 单关节 3 通道 PID 软件示波器（[`pendulum_pd.py`](./w1_mujoco_quickstart/pendulum_pd.py)）
+- 搭建受重力单连杆 MJCF 模型（连杆 1.0 kg / 0.4 m + 末端负载 0.8 kg，水平 90° 理论重力矩 **5.10 N·m**），拆分实时观测 `P / I / D` 三项力矩贡献与 `±2°` 误差带。
+- **关键实测结果（Target = 90.0°，Kp=35, Ki=18, Kd=3.5）**：
+  - 终态角度 **`89.82°`**，稳态误差（后 0.5 s）**`0.209°`**，超调 **`0.00°`**；
+  - 起步前 **`64.0 ms`** 触碰电机 `25.0 N·m` 饱和上限（平顶限流），70 ms 后由 D 项反向阻尼拉回；稳态时 P/D 归零，由 I 项独自托住 **`5.10 N·m`** 重力。
+
+![W1 Single-Joint 3-Channel PID Step Response](./w1_mujoco_quickstart/step_response.png)
+
+---
+
+### 实验 2 · 双关节 MJCF 父子装配树与重力耦合验证（[`two_link_arm.py`](./w1_mujoco_quickstart/two_link_arm.py)）
+- 基于嵌套 `<body>` 构建肩（±25 N·m）+ 肘（±15 N·m）双关节机械臂，采用 NumPy 向量化 PID 同步驱动，对比相同肩角（60°）下不同肘部姿态的负载耦合：
+
+| 对照组 | 姿态配置 | 肩关节 J1 稳态力矩 | 肘关节 J2 稳态力矩 | 硬件选型启发 |
+|---|---|---:|---:|---|
+| 实验 A | `J1=60°, J2=0°`（小臂笔直伸直，力臂最长） | **7.71 N·m** | **2.33 N·m** | 近端扭矩需求为远端 **3 倍+** |
+| 实验 B | `J1=60°, J2=90°`（小臂上折 90° 往回收） | **6.79 N·m** | **1.39 N·m** | 远端每克减重均通过长力臂大幅降低近端能耗 |
+
+![W1 Two-Link Arm PID Coupling Response](./w1_mujoco_quickstart/two_link_response.png)
+
+---
+
+### 实验 3 · 动态正弦椭圆追踪、速度前馈与高频带宽极限（[`two_link_sine.py`](./w1_mujoco_quickstart/two_link_sine.py)）
+- 令肩、肘按相位差 90° 的正弦曲线运动（末端划出李萨茹椭圆），对比旧版纯速度阻尼 `-kd * dq` 与完整误差微分 `+kd * (dq_ref - dq)`，并实测频率 ×3 时惯性力矩按 $f^2$（×9）飙升导致的饱和与带宽衰减：
+
+| 实验组 | 频率与控制律 | 稳态 RMSE（J1 / J2） | 稳态峰值力矩（跳过前 1s） | 物理现象 |
+|---|---|---:|---:|---|
+| ① 0.5 Hz 旧版 | `-kd * dq`（未追目标速度） | `7.68° / 11.14°` | — | 等价于高速跟车拉手刹，被迫严重滞后 |
+| ② 0.5 Hz 新版 | `+kd * (dq_ref - dq)` | **`2.27° / 3.41°`** | **`8.49 / 3.69 N·m`** | 跟踪误差直降 **70%（缩小 3 倍+）**，轻松不饱和 |
+| ③ 1.5 Hz 高频 | `+kd * (dq_ref - dq)` | **`21.56° / 12.95°`** | **`25.00 / 12.57 N·m`** | 惯性力矩 ×9，J1 每周期持续平顶饱和、显著滞后 |
+
+![W1 Two-Link Sine Tracking Bandwidth Limit at 1.5Hz](./w1_mujoco_quickstart/two_link_sine.png)
+
+---
+
+## 3. 本地开发环境与目录规范（全 D 盘部署）
+
+本机所有工具链、Python 3.12 解释器、缓存与仿真依赖均统一整理在 D 盘，不占用 C 盘空间：
 
 ```text
 D:\
 ├── software\
-│   └── RoboticsEnv\                 # 所有开发工具、解释器与缓存统一存放处
-│       ├── cache\
-│       │   ├── uv\                  # uv 下载缓存 (UV_CACHE_DIR)
-│       │   └── pip\                 # pip 下载缓存 (PIP_CACHE_DIR)
+│   └── RoboticsEnv\                 # 工具链、解释器与下载缓存统一归档
+│       ├── cache\{uv, pip, matplotlib}\
 │       ├── python\                  # uv 管理的独立 Python 3.12 (UV_PYTHON_INSTALL_DIR)
-│       ├── toolchain\
-│       │   └── w64devkit\           # 便携版 C/C++ 工具链 (gcc / g++ / gdb / make)
-│       ├── wsl\                     # 预留：后续 WSL2 Ubuntu-24.04 虚拟磁盘存放目录
-│       └── STM32CubeIDE\            # 建议：W4/W5 安装 STM32CubeIDE 时选此路径
-└── antigravity\
-    └── project\
-        ├── 机器人转型计划\          # 转型路线图、周计划、项目设计文档
-        └── robotics-labs\           # 本实验代码仓库
-            ├── .venv\               # 项目独立 Python 3.12 虚拟环境
-            ├── .vscode\             # VS Code 解释器与 gcc 路径配置
-            └── w1_mujoco_quickstart\
-                └── pendulum_pd.py   # W1 单连杆机械臂 PID + MuJoCo 仿真
+│       ├── toolchain\w64devkit\     # 便携版 C/C++ 工具链 (gcc / g++ / gdb / make)
+│       ├── wsl\                     # 预留：后续 WSL2 Ubuntu-24.04 虚拟磁盘
+│       └── STM32CubeIDE\            # 预留：W5 安装路径
+└── antigravity\project\robotics-labs\
+    ├── .venv\                       # Python 3.12 独立虚拟环境 (mujoco / numpy / scipy / control / python-can)
+    └── w1_mujoco_quickstart\        # W1 仿真脚本与波形产出
 ```
 
----
-
-## 2. 常用命令（W1–W3 立刻可用）
-
-### 激活 Python 虚拟环境
+### 快速运行命令
 ```powershell
+# 1. 激活虚拟环境
 cd D:\antigravity\project\robotics-labs
 .\.venv\Scripts\Activate.ps1
+
+# 2. 弹窗查看 3D 实时双关节正弦椭圆追踪
+python .\w1_mujoco_quickstart\two_link_sine.py --freq 0.5 --use_dref
+
+# 3. 无窗口生成示波器曲线图
+python .\w1_mujoco_quickstart\pendulum_pd.py --headless --target 90
 ```
 
-### 运行 W1 MuJoCo 3D 机械臂仿真
-```powershell
-# 弹窗看 3D 实时运动（推荐）
-D:\antigravity\project\robotics-labs\.venv\Scripts\python.exe D:\antigravity\project\robotics-labs\w1_mujoco_quickstart\pendulum_pd.py
-
-# 仅跑仿真并生成响应曲线图 step_response.png
-D:\antigravity\project\robotics-labs\.venv\Scripts\python.exe D:\antigravity\project\robotics-labs\w1_mujoco_quickstart\pendulum_pd.py --headless
-```
-
-### C/C++ 编译与 GDB 调试（W2–W3）
-`D:\software\RoboticsEnv\toolchain\w64devkit\bin` 已加入用户 `PATH`（新开终端生效）：
-```powershell
-gcc -g -Wall main.c -o main.exe
-gdb .\main.exe
-make
-```
-
----
-
-## 3. 后续软件安装指引（不占 C 盘）
-
-### A. 安装 WSL2 Ubuntu 24.04 到 D 盘（W4 / W32 需要 Linux 与 ROS2 时再用）
-> W1–W3 用 Windows 原生 Python 3.12 + MuJoCo + w64devkit (`gcc`/`gdb`/`make`) 已 100% 够用。需要启用 WSL2 时，请用**管理员身份**打开 PowerShell 执行：
-
-1. 启用 WSL 并重启电脑：
-   ```powershell
-   wsl --install --no-distribution
-   ```
-2. 重启后，将 Ubuntu-24.04 直接导入/安装到 `D:\software\RoboticsEnv\wsl\Ubuntu-24.04`（避免默认写入 C 盘）：
-   ```powershell
-   # 先在默认位置装好后一键迁移到 D 盘（或使用 --location 参数，视系统版本而定）
-   wsl --install -d Ubuntu-24.04
-   # 如发现 vhdx 在 C 盘，执行导出再按 D 盘路径重导即可：
-   wsl --export Ubuntu-24.04 D:\software\RoboticsEnv\wsl\ubuntu2404.tar
-   wsl --unregister Ubuntu-24.04
-   wsl --import Ubuntu-24.04 D:\software\RoboticsEnv\wsl\Ubuntu-24.04 D:\software\RoboticsEnv\wsl\ubuntu2404.tar --version 2
-   del D:\software\RoboticsEnv\wsl\ubuntu2404.tar
-   ```
-3. 进入 Ubuntu 后安装 Linux 编译工具链：
-   ```bash
-   sudo apt update && sudo apt install -y build-essential gdb git
-   ```
-
-### B. 安装 STM32CubeIDE（W5 开发板到手前安装）
-从 ST 官网下载安装包后，安装向导选择路径时请手动改为：
-`D:\software\RoboticsEnv\STM32CubeIDE\`
+### 后续工具 D 盘安装备忘（W4–W5）
+- **WSL2 Ubuntu-24.04（W4 / W32 用）**：管理员 PowerShell 先 `wsl --install --no-distribution` 并重启，之后安装并导入至 `D:\software\RoboticsEnv\wsl\Ubuntu-24.04`：
+  ```powershell
+  wsl --install -d Ubuntu-24.04
+  wsl --export Ubuntu-24.04 D:\software\RoboticsEnv\wsl\ubuntu2404.tar
+  wsl --unregister Ubuntu-24.04
+  wsl --import Ubuntu-24.04 D:\software\RoboticsEnv\wsl\Ubuntu-24.04 D:\software\RoboticsEnv\wsl\ubuntu2404.tar --version 2
+  del D:\software\RoboticsEnv\wsl\ubuntu2404.tar
+  ```
+- **STM32CubeIDE（W5 用）**：安装路径指定为 `D:\software\RoboticsEnv\STM32CubeIDE\`。
