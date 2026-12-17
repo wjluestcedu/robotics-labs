@@ -7,3 +7,6 @@ __pycache__/
 *.so
 *.log
 build/
+
+# Local private career plan docs (keep out of Git)
+plan/
